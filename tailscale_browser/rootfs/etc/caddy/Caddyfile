@@ -1,0 +1,48 @@
+# Plain HTTP on :8080; TLS is terminated by tailscale serve (:443 -> 127.0.0.1:8080).
+{
+	auto_https off
+	admin off
+}
+
+:8080 {
+	# Access log (one JSON line per request) with the Authorization header removed.
+	# Useful to see whether a client reuses its Mcp-Session-Id across calls.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>headers>Authorization delete
+			}
+		}
+	}
+
+	# handle blocks are evaluated in the order written.
+	# Unauthenticated liveness probe for the container health check; kept out of the access log.
+	@healthz path /healthz
+	handle @healthz {
+		log_skip
+		respond "ok" 200
+	}
+
+	# The auth gate must come before every proxied route.
+	@noauth not header Authorization "Bearer {$MCP_TOKEN}"
+	handle @noauth {
+		respond 401
+	}
+
+	# https://<fqdn>/scrapling/mcp  ->  http://127.0.0.1:8000/mcp
+	handle_path /scrapling/* {
+		reverse_proxy 127.0.0.1:8000 {
+			header_up Host localhost:8000
+		}
+	}
+
+	# https://<fqdn>/mcp  ->  mcp-shim :8932  ->  Playwright MCP :8931
+	# Playwright MCP's host allowlist accepts localhost:<port>; the shim forwards Host unchanged.
+	handle {
+		reverse_proxy 127.0.0.1:8932 {
+			header_up Host localhost:8931
+		}
+	}
+}

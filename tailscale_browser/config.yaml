@@ -1,0 +1,67 @@
+# https://contributors.home-assistant.io/apps/reference/configuration/
+name: Tailscale Browser
+version: "0.2.4"
+slug: tailscale_browser
+description: Headed Chromium for AI agents over MCP, reachable only through Tailscale
+url: "https://github.com/puchupala/ha-tailscale-browser"
+arch:
+  - aarch64
+  - amd64
+image: "ghcr.io/puchupala/tailscale-browser"
+
+# The image brings its own s6-overlay init.
+init: false
+# Started and stopped by hand; never at boot.
+boot: manual
+timeout: 30
+
+# Chromium desktop inside Home Assistant (admins only). No host or LAN ports are published.
+ingress: true
+ingress_port: 3000
+panel_icon: mdi:web
+panel_title: Browser
+
+# /config: persistent Chromium profile (cookies, logins) and desktop settings.
+map:
+  - type: app_config
+    read_only: false
+# Left out of backups: data the browser re-creates by itself (HTTP and code caches, site offline
+# caches, downloaded browser components, shader caches) and runtime sockets. A pattern is matched
+# against the end of a path, and an excluded folder is skipped with everything in it.
+backup_exclude:
+  - "*/Cache"
+  - "*/Code Cache"
+  - "*/GPUCache"
+  - "*/.cache"
+  - "*/.XDG"
+  - "*/Service Worker/CacheStorage"
+  - "*/Service Worker/ScriptCache"
+  - "*/component_crx_cache"
+  - "*/WasmTtsEngine"
+  - "*/GPUPersistentCache"
+  - "*/DawnWebGPUCache"
+  - "*/DawnGraphiteCache"
+  - "*/GrShaderCache"
+  - "*/ShaderCache"
+
+# Access to graphics and video devices (GPU render node, hardware video encoder). Only used when
+# the hardware_acceleration / hardware_encoding options are switched on.
+video: true
+
+options:
+  ts_hostname: browser-pi
+  session_idle_minutes: 10
+  restore_session: false
+  hardware_acceleration: false
+  hardware_encoding: false
+  hidpi_stream: false
+schema:
+  ts_authkey: "password?"
+  ts_hostname: "match(^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$)"
+  ts_tags: "match(^tag:[A-Za-z0-9-]+(,tag:[A-Za-z0-9-]+)*$)?"
+  mcp_token: "password(32,)"
+  session_idle_minutes: "int(1,1440)"
+  restore_session: bool
+  hardware_acceleration: bool
+  hardware_encoding: bool
+  hidpi_stream: bool

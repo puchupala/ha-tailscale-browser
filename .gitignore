@@ -1,0 +1,6 @@
+# Local test output and private option overrides
+tests/.out/
+tests/data/options.local.json
+
+.DS_Store
+__pycache__/

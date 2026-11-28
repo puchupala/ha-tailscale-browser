@@ -1,0 +1,41 @@
+configuration:
+  ts_authkey:
+    name: Tailscale auth key
+    description: >-
+      Auth key from the Tailscale admin console (Settings > Keys). Only needed until the node has
+      joined the tailnet.
+  ts_hostname:
+    name: Tailscale machine name
+    description: >-
+      Name of this node on your tailnet: https://<name>.<your-tailnet>.ts.net.
+  ts_tags:
+    name: Tailscale tags
+    description: >-
+      Optional, for example tag:container. The tag must exist in your tailnet policy.
+  mcp_token:
+    name: MCP bearer token
+    description: >-
+      Secret that MCP clients send as "Authorization: Bearer <token>". At least 32 characters,
+      for example from "openssl rand -hex 32".
+  session_idle_minutes:
+    name: Idle MCP session timeout (minutes)
+    description: >-
+      Idle Playwright MCP sessions are closed after this many minutes.
+  restore_session:
+    name: Reopen the previous tabs when the app starts
+    description: >-
+      Reopen the tabs that were open when the app stopped. Off starts with one blank tab.
+  hardware_acceleration:
+    name: GPU rendering (experimental)
+    description: >-
+      Draw the desktop and the browser on the GPU. Smoother picture, about the same CPU use.
+  hardware_encoding:
+    name: Hardware video encoding (experimental)
+    description: >-
+      Encode the desktop stream on the machine's video encoder. Needs H.264 selected in the
+      desktop's side panel.
+  hidpi_stream:
+    name: Full-resolution desktop on HiDPI screens
+    description: >-
+      Off streams at the logical size of your browser window, which is much lighter. On streams
+      every pixel of a HiDPI screen.

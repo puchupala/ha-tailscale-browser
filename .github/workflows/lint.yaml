@@ -1,0 +1,32 @@
+name: Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint app
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Home Assistant app lint
+        uses: frenck/action-addon-linter@479f4f053b96ed00a83ce2c7d8f858e22475aa98 # v2.21
+        with:
+          path: "./tailscale_browser"
+
+      - name: Shell syntax and ShellCheck
+        run: |
+          shopt -s nullglob
+          files=(tailscale_browser/rootfs/custom-cont-init.d/* tailscale_browser/rootfs/custom-services.d/* tests/*.sh)
+          for f in "${files[@]}"; do bash -n "$f"; done
+          shellcheck --shell=bash --severity=warning "${files[@]}"

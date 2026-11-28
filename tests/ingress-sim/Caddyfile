@@ -1,0 +1,16 @@
+# Imitates Home Assistant ingress for local tests: the Supervisor strips the
+# /api/hassio_ingress/<token> prefix before forwarding to the app's ingress_port.
+# Runs inside the app container's network namespace so the page is a secure context (127.0.0.1).
+{
+	auto_https off
+	admin off
+}
+
+:8099 {
+	handle_path /api/hassio_ingress/test/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle {
+		respond 404
+	}
+}

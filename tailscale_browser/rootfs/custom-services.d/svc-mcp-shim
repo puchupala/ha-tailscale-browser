@@ -1,0 +1,12 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# Shim in front of Playwright MCP (127.0.0.1:8932 -> 8931): injects `instructions` and a
+# browser_tabs usage note, auto-attaches sessions before a tab select, and ends idle sessions
+# (clients such as Muse never close theirs, which eventually exhausts Playwright MCP's memory).
+[ -r /run/tsb/session_idle_seconds ] || { sleep 5; exit 1; }   # configuration step did not complete
+
+SESSION_IDLE_SECONDS=$(cat /run/tsb/session_idle_seconds)
+export SESSION_IDLE_SECONDS
+
+# The system Python: the shim is standard-library only.
+exec s6-setuidgid abc /usr/bin/python3 -u /opt/mcp-shim/mcp_shim.py

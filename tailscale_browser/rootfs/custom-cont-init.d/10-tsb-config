@@ -1,0 +1,166 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# Validates the app options (/data/options.json, written by the Supervisor on every start) and
+# hands each service the values it needs as root-only files under /run/tsb.
+# Secrets are never printed.
+set -uo pipefail
+
+OPTIONS=/data/options.json
+RUN=/run/tsb
+
+log() { echo "[tsb-config] $*"; }
+
+fatal() {
+  log "FATAL: $*"
+  log "The app is stopping. Fix the configuration, then start it again."
+  /run/s6/basedir/bin/halt
+  exit 1
+}
+
+opt() { jq -r --arg k "$1" '.[$k] // empty' "$OPTIONS"; }
+
+[ -r "$OPTIONS" ] || fatal "$OPTIONS is missing or unreadable."
+jq -e . "$OPTIONS" >/dev/null 2>&1 || fatal "$OPTIONS is not valid JSON."
+
+umask 077
+rm -rf "$RUN"
+mkdir -p "$RUN"
+
+# --- MCP bearer token ---------------------------------------------------------------------
+# It is substituted into the Caddyfile, so only allow characters that cannot break its syntax.
+token=$(opt mcp_token)
+if [[ ! "$token" =~ ^[A-Za-z0-9._~+/=-]{32,}$ ]]; then
+  fatal "mcp_token must be at least 32 characters from A-Z a-z 0-9 . _ ~ + / = - (generate one with: openssl rand -hex 32)."
+fi
+printf '%s' "$token" > "$RUN/mcp_token"
+unset token
+
+# --- Tailscale ----------------------------------------------------------------------------
+hostname=$(opt ts_hostname)
+hostname=${hostname:-browser-pi}
+if [[ ! "$hostname" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+  fatal "ts_hostname \"$hostname\" is not a valid machine name (lowercase letters, digits and hyphens)."
+fi
+printf '%s' "$hostname" > "$RUN/ts_hostname"
+
+tags=$(opt ts_tags)
+if [ -n "$tags" ] && [[ ! "$tags" =~ ^tag:[A-Za-z0-9-]+(,tag:[A-Za-z0-9-]+)*$ ]]; then
+  fatal "ts_tags must look like tag:container or tag:a,tag:b."
+fi
+printf '%s' "$tags" > "$RUN/ts_tags"
+
+# Optional: only needed while the node is not logged in yet.
+printf '%s' "$(opt ts_authkey)" > "$RUN/ts_authkey"
+
+mkdir -p /data/tailscale
+chmod 700 /data/tailscale
+
+# --- MCP shim -----------------------------------------------------------------------------
+idle_minutes=$(opt session_idle_minutes)
+[[ "$idle_minutes" =~ ^[0-9]+$ ]] && [ "$idle_minutes" -ge 1 ] || idle_minutes=10
+printf '%s' "$((idle_minutes * 60))" > "$RUN/session_idle_seconds"
+
+# --- Graphics -----------------------------------------------------------------------------
+# The app may open the GPU render node and the hardware video encoder (config.yaml `video: true`).
+# The base image selects them automatically whenever they exist, so "off" has to be explicit.
+# This step runs after that auto-detection and before the desktop services start.
+#
+#   hardware_acceleration  GPU rendering of the desktop (compositor and browser)
+#   hardware_encoding      hardware video encoding of the desktop stream
+ENVDIR=/run/s6/container_environment
+SYSFS=${TSB_SYSFS:-/sys}
+setenv() { printf '%s' "$2" > "$ENVDIR/$1"; chmod 644 "$ENVDIR/$1"; }
+
+# True on boards whose video encoder is a separate V4L2 device rather than part of the GPU
+# (Raspberry Pi 4: V3D renders, bcm2835-codec encodes).
+separate_encoder() {
+  local drv
+  drv=$(sed -n 's/^DRIVER=//p' "$SYSFS/class/drm/renderD128/device/uevent" 2>/dev/null | head -n1)
+  case "$drv" in
+    ""|i915|xe|amdgpu|radeon|nvidia|nvidia-drm) return 1 ;;
+  esac
+  grep -qsi 'encode' "$SYSFS"/class/video4linux/video*/name
+}
+
+gpu_render=$(jq -r '.hardware_acceleration == true' "$OPTIONS")
+hw_encode=$(jq -r '.hardware_encoding == true' "$OPTIONS")
+printf '%s' "$gpu_render" > "$RUN/hardware_acceleration"
+printf '%s' "$hw_encode" > "$RUN/hardware_encoding"
+
+if [ "$gpu_render" = "true" ]; then
+  graphics="GPU rendering"
+else
+  setenv SELKIES_AUTO_GPU false      # compositor renders in software
+  setenv WLR_RENDERER pixman         # nested window manager renders in software
+  rm -f "$ENVDIR/DRINODE" "$ENVDIR/AUTO_GPU"
+  graphics="software rendering"
+fi
+
+if [ "$hw_encode" = "true" ]; then
+  graphics="$graphics, hardware video encoding where supported"
+  if [ "$gpu_render" = "true" ] && separate_encoder; then
+    # The streamer (pixelflux 2.2.x) skips hardware encoders on its read-back path when the
+    # desktop is rendered on the GPU it also encodes on, which is the only path a separate V4L2
+    # encoder can be reached by. Naming a different encode node makes it try hardware there;
+    # the V4L2 encoder is not tied to a render node, so the index itself selects nothing.
+    setenv SELKIES_GPU_ID 1
+    rm -f "$ENVDIR/DRI_NODE"
+    printf 'true' > "$RUN/separate_encoder"
+    graphics="$graphics (separate hardware encoder)"
+  fi
+else
+  setenv SELKIES_GPU_ID -1           # no hardware video encoder
+  rm -f "$ENVDIR/DRI_NODE"
+  graphics="$graphics, software video encoding"
+fi
+
+if [ "$(jq -r '.hidpi_stream == true' "$OPTIONS")" = "true" ]; then
+  rm -f "$ENVDIR/SELKIES_USE_CSS_SCALING"
+  graphics="$graphics; full-resolution stream on HiDPI screens"
+else
+  setenv SELKIES_USE_CSS_SCALING true
+  graphics="$graphics; stream at the browser window's logical size"
+fi
+log "Graphics: $graphics."
+
+# --- Browser session ----------------------------------------------------------------------
+# Optionally reopen the previous tabs at start. The flag also applies after an abrupt stop, where
+# Chromium would otherwise only offer a "Restore pages?" prompt (hidden by the base flags).
+restore=$(jq -r '.restore_session == true' "$OPTIONS")
+printf '%s' "$restore" > "$RUN/restore_session"
+if [ "$restore" = "true" ]; then
+  chrome_cli=${CHROME_CLI:-}
+  if [ -z "$chrome_cli" ]; then
+    log "WARNING: CHROME_CLI is not set; cannot enable session restore."
+  else
+    case " $chrome_cli " in
+      *" --restore-last-session "*) ;;
+      *) setenv CHROME_CLI "$chrome_cli --restore-last-session" ;;
+    esac
+    log "Browser: reopens the previous tabs at start."
+  fi
+else
+  log "Browser: starts with a blank tab."
+fi
+
+# --- Desktop (Selkies behind nginx on :3000) ------------------------------------------------
+# The desktop has no login of its own and contains a terminal with passwordless sudo. Under the
+# Supervisor it must only answer Home Assistant ingress (172.30.32.2), not other apps on the
+# internal network. init-nginx regenerates this file from /defaults on every start, so the edit
+# is applied each time. Without a Supervisor (local test container) nginx is left untouched.
+if [ -n "${SUPERVISOR_TOKEN:-}" ]; then
+  NGINX_SITE=/etc/nginx/sites-available/default
+  sed -i \
+    -e '/listen 3000 default_server;/i \  allow 172.30.32.2;\n  allow 127.0.0.1;\n  deny all;' \
+    -e '/listen 3001 ssl;/i \  deny all;' \
+    "$NGINX_SITE"
+  if ! grep -q 'allow 172.30.32.2;' "$NGINX_SITE" || [ "$(grep -c 'deny all;' "$NGINX_SITE")" -lt 2 ]; then
+    fatal "could not restrict the desktop to Home Assistant ingress (unexpected nginx config in the base image)."
+  fi
+  nginx -t -q 2>/dev/null || fatal "nginx rejected the ingress-only configuration."
+  log "Desktop restricted to Home Assistant ingress."
+else
+  log "No Supervisor detected: desktop on :3000 is not restricted (local test mode)."
+fi
+
+log "Configuration OK (hostname: $hostname, tags: ${tags:-none}, session idle: ${idle_minutes} min)."

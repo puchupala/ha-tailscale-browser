@@ -1,0 +1,22 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# Playwright MCP (streamable HTTP on 127.0.0.1:8931) attached to the headed Chromium over CDP.
+# s6 restarts it automatically if it exits.
+waited=0
+until curl -sf -o /dev/null --max-time 2 http://127.0.0.1:9222/json/version; do
+  [ "$waited" = 0 ] && echo "[playwright-mcp] Waiting for Chromium's debugging port..."
+  waited=1
+  sleep 1
+done
+
+mkdir -p /tmp/playwright-mcp
+chown abc:abc /tmp/playwright-mcp
+cd /tmp/playwright-mcp || exit 1
+
+# --timeout-navigation 30000 stays under Muse's ~45 s per-call cap.
+exec s6-setuidgid abc node /opt/playwright-mcp/cli.js \
+  --cdp-endpoint=http://127.0.0.1:9222 \
+  --host=127.0.0.1 \
+  --port=8931 \
+  --caps=vision,pdf \
+  --timeout-navigation=30000

@@ -1,0 +1,90 @@
+#!/usr/bin/with-contenv bash
+# shellcheck shell=bash
+# Tailscale node in userspace-networking mode (no TUN device, no extra privileges).
+# `tailscale serve` publishes https://<node>.<tailnet>.ts.net:443 -> Caddy on 127.0.0.1:8080.
+# Nothing else is served, and Funnel is never enabled.
+RUN=/run/tsb
+STATE_DIR=/data/tailscale
+
+log() { echo "[tailscale] $*"; }
+
+[ -r "$RUN/ts_hostname" ] || { sleep 5; exit 1; }   # configuration step did not complete
+WANT=$(cat "$RUN/ts_hostname")
+TAGS=$(cat "$RUN/ts_tags")
+
+mkdir -p "$STATE_DIR" /var/run/tailscale
+
+tailscaled --tun=userspace-networking --statedir="$STATE_DIR" \
+  --socket=/var/run/tailscale/tailscaled.sock 2>&1 &
+TSD=$!
+trap 'kill -TERM "$TSD" 2>/dev/null; wait "$TSD"; exit 0' TERM INT
+
+backend_state() { tailscale status --json 2>/dev/null | jq -r '.BackendState // empty'; }
+
+# Wait for the daemon to answer and to settle on a state.
+state=""
+for _ in $(seq 1 60); do
+  state=$(backend_state)
+  case "$state" in
+    NeedsLogin|Running|Stopped|NeedsMachineAuth) break ;;
+  esac
+  kill -0 "$TSD" 2>/dev/null || { log "tailscaled exited during startup."; exit 1; }
+  sleep 1
+done
+
+up_args=(--reset --hostname="$WANT" --timeout=90s)
+[ -n "$TAGS" ] && up_args+=(--advertise-tags="$TAGS")
+
+idle() {   # keep tailscaled (and this service) alive without retrying in a loop
+  wait "$TSD"
+  exit 1
+}
+
+if [ "$state" = "Running" ] || [ "$state" = "Stopped" ]; then
+  # Already logged in: the auth key is not needed (and not used).
+  if ! tailscale up "${up_args[@]}" 2>&1; then
+    log "tailscale up failed with the stored identity; see the message above."
+    idle
+  fi
+else
+  if [ ! -s "$RUN/ts_authkey" ]; then
+    log "This node is not logged in to a tailnet and no auth key is configured."
+    log "Set ts_authkey in the app configuration (Tailscale admin console > Settings > Keys), then restart the app."
+    log "The MCP endpoints are not reachable from the tailnet until then."
+    idle
+  fi
+  log "Logging in to the tailnet as \"$WANT\"..."
+  if ! tailscale up --authkey="file:$RUN/ts_authkey" "${up_args[@]}" 2>&1; then
+    log "Login failed. Check that the auth key is valid, not expired and not already used (single-use keys)."
+    idle
+  fi
+fi
+
+tailscale serve reset >/dev/null 2>&1
+if ! tailscale serve --bg --https=443 http://127.0.0.1:8080 2>&1; then
+  log "tailscale serve failed. Enable MagicDNS and HTTPS certificates for the tailnet (admin console > DNS)."
+fi
+
+fqdn=$(tailscale status --json 2>/dev/null | jq -r '.Self.DNSName // empty' | sed 's/\.$//')
+got=${fqdn%%.*}
+if [ -n "$fqdn" ] && [ "$got" != "$WANT" ]; then
+  log "WARNING: the tailnet named this node \"$got\" instead of \"$WANT\" (a stale machine entry holds the name)."
+  log "         Admin console > Machines: remove the old \"$WANT\", then \"$got\" > Edit machine name > \"$WANT\","
+  log "         then restart the app."
+fi
+
+if [ -n "$fqdn" ]; then
+  log "Pre-issuing the TLS certificate for $fqdn (the first run can take 30-60 s)..."
+  crt=$(mktemp -d)
+  if ! tailscale cert --cert-file "$crt/warm.crt" --key-file "$crt/warm.key" "$fqdn" >/dev/null 2>&1; then
+    log "Certificate not issued yet (is HTTPS enabled on the tailnet?). It will be retried on the first request."
+  fi
+  rm -rf "$crt"
+  log "Playwright MCP   https://$fqdn/mcp"
+  log "Scrapling MCP    https://$fqdn/scrapling/mcp"
+  log "Both require the header  Authorization: Bearer <mcp_token>"
+else
+  log "Could not determine this node's tailnet name; check the Tailscale admin console."
+fi
+
+wait "$TSD"

@@ -1,0 +1,4 @@
+# https://contributors.home-assistant.io/apps/guides/repository/
+name: Tailscale Browser app repository
+url: "https://github.com/puchupala/ha-tailscale-browser"
+maintainer: Pongsakorn U-chupala
