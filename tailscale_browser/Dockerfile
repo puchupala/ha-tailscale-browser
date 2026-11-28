@@ -61,6 +61,33 @@ ENV CHROME_CLI="--user-data-dir=/config/profile --remote-debugging-port=9222 --n
     RESTART_APP="true" \
     START_DOCKER="false"
 
+# Desktop features this app has no use for are switched off. All of them sit behind the Home
+# Assistant login; this only keeps unused code paths closed.
+# - Sharing: no viewer/player links, and a second panel takes the desktop over instead of joining.
+#   The server refuses such connections; it is not just the links that are hidden.
+# - Command channel: lets the panel's web page run commands on the server (the base image turns
+#   it on). The Apps installer section depends on it and is hidden.
+# - Gamepads and webcam: NO_GAMEPAD / NO_WEBCAM also keep the base image from creating device
+#   placeholders and preloading its helper libraries into the browser.
+# - Printing: no print queue and no print-server process.
+# Microphone forwarding is an app option (off by default), set at start by 10-tsb-config.
+ENV SELKIES_ENABLE_SHARING="false" \
+    SELKIES_ENABLE_SHARED="false" \
+    SELKIES_ENABLE_COLLAB="false" \
+    SELKIES_ENABLE_PLAYER2="false" \
+    SELKIES_ENABLE_PLAYER3="false" \
+    SELKIES_ENABLE_PLAYER4="false" \
+    SELKIES_UI_SIDEBAR_SHOW_SHARING="false" \
+    SELKIES_COMMAND_ENABLED="false" \
+    SELKIES_UI_SIDEBAR_SHOW_APPS="false" \
+    NO_GAMEPAD="true" \
+    SELKIES_GAMEPAD_ENABLED="false" \
+    SELKIES_UI_SIDEBAR_SHOW_GAMEPADS="false" \
+    NO_WEBCAM="true" \
+    SELKIES_WEBCAM_ENABLED="false" \
+    SELKIES_UI_SIDEBAR_SHOW_WEBCAM="false" \
+    SELKIES_PRINTING_ENABLED="false"
+
 # Liveness: Caddy's unauthenticated /healthz. Home Assistant shows the app as started once this
 # passes, and its Watchdog option restarts the app when the container turns unhealthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --start-interval=5s --retries=3 \

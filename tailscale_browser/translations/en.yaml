@@ -25,6 +25,11 @@ configuration:
     name: Reopen the previous tabs when the app starts
     description: >-
       Reopen the tabs that were open when the app stopped. Off starts with one blank tab.
+  microphone:
+    name: Microphone
+    description: >-
+      Allow the Browser panel to send your microphone to the browser, for sites that need your
+      voice. Off by default.
   hardware_acceleration:
     name: GPU rendering (experimental)
     description: >-

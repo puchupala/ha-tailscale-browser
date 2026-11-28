@@ -123,6 +123,17 @@ else
 fi
 log "Graphics: $graphics."
 
+# --- Microphone ---------------------------------------------------------------------------
+# Forwarding the viewer's microphone into the browser is off unless the option is switched on.
+microphone=$(jq -r '.microphone == true' "$OPTIONS")
+printf '%s' "$microphone" > "$RUN/microphone"
+setenv SELKIES_MICROPHONE_ENABLED "$microphone"
+if [ "$microphone" = "true" ]; then
+  log "Microphone: forwarding from the Browser panel is allowed."
+else
+  log "Microphone: forwarding is off."
+fi
+
 # --- Browser session ----------------------------------------------------------------------
 # Optionally reopen the previous tabs at start. The flag also applies after an abrupt stop, where
 # Chromium would otherwise only offer a "Restore pages?" prompt (hidden by the base flags).

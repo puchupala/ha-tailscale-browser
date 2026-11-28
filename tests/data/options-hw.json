@@ -5,6 +5,7 @@
   "mcp_token": "local-test-only-0123456789abcdef0123456789abcdef",
   "session_idle_minutes": 1,
   "restore_session": true,
+  "microphone": true,
   "hardware_acceleration": true,
   "hardware_encoding": true,
   "hidpi_stream": true

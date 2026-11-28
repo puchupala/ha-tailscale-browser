@@ -37,6 +37,7 @@ sidebar** to get the *Browser* panel. The app runs only when you start it, unles
 | MCP bearer token | – | Required. Letters, digits and `. _ ~ + / = -`, 32 characters or more. |
 | Idle MCP session timeout | 10 min | Idle Playwright MCP sessions are closed after this long. |
 | Reopen the previous tabs when the app starts | off | Restore the open tabs after a restart. |
+| Microphone | off | Let the Browser panel send your microphone to the browser, for sites that need your voice. |
 | GPU rendering | off | See *Hardware acceleration*. |
 | Hardware video encoding | off | See *Hardware acceleration*. |
 | Full-resolution desktop on HiDPI screens | off | Off streams at your window's logical size, which is much lighter. |
@@ -49,6 +50,8 @@ uses the same browser and profile, so it is signed in too.
 - **Open Home Assistant over HTTPS.** Over plain `http://` the panel only says it requires a
   secure connection.
 - **One shared keyboard and mouse.** Wait for the agent to finish before typing.
+- **One viewer at a time.** Opening the panel on another device or tab takes it over; reload
+  the first to switch back.
 - **Paste with Ctrl+V.** Direct paste works from Chrome and Edge. In Safari and the Home Assistant
   Mac app, first paste into the *Clipboard* box of the desktop's side panel (tab on the left edge).
 - **Administrators only.** The desktop includes a terminal with root access inside the app's
@@ -116,6 +119,9 @@ matters while nobody is watching the panel; agents work the same in every mode.
 
 - **Agent helpers.** A small proxy in front of Playwright MCP adds usage hints for the agent,
   makes tab switching work in new sessions and closes idle sessions.
+- **Switched off on purpose.** The desktop's sharing links, app installer, command channel,
+  gamepads and printing are disabled; the app has no use for them. Webcam forwarding is not
+  available on Home Assistant.
 - **Google sign-in.** Chromium's own account sign-in and sync are switched off, because in this
   build they sign you out of Google at every start. Signing in to Google sites in a tab works
   and persists.

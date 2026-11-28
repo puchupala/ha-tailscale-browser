@@ -1,6 +1,6 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 name: Tailscale Browser
-version: "0.2.4"
+version: "0.2.5"
 slug: tailscale_browser
 description: Headed Chromium for AI agents over MCP, reachable only through Tailscale
 url: "https://github.com/puchupala/ha-tailscale-browser"
@@ -52,6 +52,7 @@ options:
   ts_hostname: browser-pi
   session_idle_minutes: 10
   restore_session: false
+  microphone: false
   hardware_acceleration: false
   hardware_encoding: false
   hidpi_stream: false
@@ -62,6 +63,7 @@ schema:
   mcp_token: "password(32,)"
   session_idle_minutes: "int(1,1440)"
   restore_session: bool
+  microphone: bool
   hardware_acceleration: bool
   hardware_encoding: bool
   hidpi_stream: bool

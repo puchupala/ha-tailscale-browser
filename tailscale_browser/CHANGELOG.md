@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+- Unused desktop features are switched off: sharing links, app installer, command channel,
+  gamepads, webcam and printing. The panel now has one viewer at a time.
+- New option: microphone (off by default).
+
 ## 0.2.4
 
 - Fixed: Google sign-ins were lost every time the app restarted.

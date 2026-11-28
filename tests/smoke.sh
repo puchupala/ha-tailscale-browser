@@ -97,6 +97,31 @@ else
   fail "the profile reports signin.allowed = '${signin_allowed}'"
 fi
 
+echo "== trimmed desktop features"
+streamer_env=$(docker exec -u abc "$APP" bash -c 'tr "\0" "\n" < "/proc/$(pgrep -f "^/lsiopy/bin/python3 /lsiopy/bin/selkies" | head -1)/environ"' 2>/dev/null)
+missing=""
+for want in SELKIES_ENABLE_SHARING=false SELKIES_ENABLE_SHARED=false SELKIES_ENABLE_COLLAB=false \
+            SELKIES_COMMAND_ENABLED=false SELKIES_PRINTING_ENABLED=false SELKIES_WEBCAM_ENABLED=false \
+            SELKIES_UI_SIDEBAR_SHOW_SHARING=false SELKIES_UI_SIDEBAR_SHOW_APPS=false; do
+  grep -qx "$want" <<<"$streamer_env" || missing="$missing $want"
+done
+# The base image writes these itself (as "false|locked") once NO_GAMEPAD is set.
+for name in SELKIES_GAMEPAD_ENABLED SELKIES_ENABLE_PLAYER2 SELKIES_ENABLE_PLAYER3 SELKIES_ENABLE_PLAYER4; do
+  grep -qE "^$name=false" <<<"$streamer_env" || missing="$missing $name=false"
+done
+if [ -z "$missing" ]; then pass "sharing, command channel, apps, gamepads, webcam and printing are switched off for the streamer"
+else fail "streamer settings missing:$missing"; fi
+mic=$(docker exec "$APP" cat /run/tsb/microphone 2>/dev/null)
+if grep -qx "SELKIES_MICROPHONE_ENABLED=$mic" <<<"$streamer_env" && [ -n "$mic" ]; then
+  pass "microphone forwarding follows the option (currently: $mic)"
+else
+  fail "microphone setting does not match the option ('$mic')"
+fi
+if docker exec "$APP" pgrep cupsd >/dev/null 2>&1; then fail "a print server is running"; else pass "no print server is running"; fi
+preload=$(docker exec -u abc "$APP" bash -c 'tr "\0" "\n" < "/proc/$(pgrep -f "^/usr/lib/chromium/chromium .*--remote-debugging-port" | head -1)/environ" | sed -n "s/^LD_PRELOAD=//p"' 2>/dev/null)
+if [ -z "$preload" ]; then pass "no helper libraries are preloaded into the browser"; else fail "the browser has LD_PRELOAD=$preload"; fi
+log_has 'Refusing legacy client .*Strict shared clients are not enabled' && pass "the app log records the refused viewer link" || fail "no refusal of the viewer link in the app log"
+
 echo "== graphics mode"
 hw=$(docker exec "$APP" cat /run/tsb/hardware_acceleration 2>/dev/null)
 # Environment of the running desktop streamer (proves the settings reached the service).

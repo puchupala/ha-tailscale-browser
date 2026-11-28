@@ -106,6 +106,12 @@ def text_of(result: dict) -> str:
     return "\n".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
 
 
+def page_text(mcp: "Mcp") -> str:
+    """Visible text of the current page, whitespace collapsed."""
+    res = mcp.call("browser_evaluate", {"function": "() => document.body.innerText.replace(/\\s+/g, ' ').slice(0, 400)"})
+    return " ".join(text_of(res).split())
+
+
 def direct_ip() -> str:
     _s, _h, body = http("GET", IP_ECHO, timeout=30)
     return body.decode().strip()
@@ -200,6 +206,18 @@ def inside() -> None:
         with open(os.path.join(OUT, "ingress-desktop.png"), "wb") as fh:
             fh.write(base64.b64decode(image["data"]))
     check(image is not None, "ingress sim: screenshot of the streamed desktop saved", text_of(shot)[:200])
+
+    # --- trimmed desktop features -----------------------------------------------------------
+    panel = page_text(pw)
+    print("      side panel:", panel[:160])
+    check(all(w in panel for w in ("CLIPBOARD", "FILES")) and not any(w in panel for w in ("SHARING", "APPS", "GAMEPADS")),
+          "side panel keeps clipboard and files, and has no sharing, apps or gamepads sections", panel[:200])
+    pw.call("browser_navigate", {"url": "about:blank"})
+    pw.call("browser_navigate", {"url": INGRESS + "#shared"})
+    time.sleep(8)
+    refused = page_text(pw)
+    check("Strict shared clients are not enabled" in refused,
+          "a read-only viewer link is refused by the server", refused[:200])
     pw.call("browser_navigate", {"url": "about:blank"})
 
     # --- Scrapling MCP ----------------------------------------------------------------------
@@ -216,6 +234,24 @@ def inside() -> None:
     dyn_text = text_of(dyn)
     check(not dyn.get("isError") and '"status": 200' in dyn_text and "documentation examples" in dyn_text,
           "Scrapling browser_fetch_once: works with the image's Chromium", dyn_text[:300])
+
+    # --- one viewer at a time: a second panel takes over, the first stays stopped -------------
+    pw.call("browser_navigate", {"url": INGRESS})
+    time.sleep(10)
+    check("Connection Terminated" not in page_text(pw), "first viewer is streaming")
+    sc.call("browser_fetch_once", {"url": f"http://127.0.0.1:3000/", "wait": 12000, "network_idle": False}, timeout=120)
+    first = page_text(pw)
+    check("a new primary client connected" in first,
+          "a second viewer takes the desktop over; the first is told so", first[:200])
+    time.sleep(10)
+    check("a new primary client connected" in page_text(pw),
+          "the displaced viewer stays stopped (no tug-of-war)")
+    pw.call("browser_navigate", {"url": INGRESS})
+    time.sleep(10)
+    back = page_text(pw)
+    check("Connection Terminated" not in back and "CLIPBOARD" in back,
+          "reloading the first viewer takes the desktop back", back[:200])
+    pw.call("browser_navigate", {"url": "about:blank"})
     sc.close()
     # `pw` is left open on purpose: tests/smoke.sh waits for the shim to reap it as idle.
     print(f"      left session {pw.sid[:8] if pw.sid else '?'} open for the idle-reaper check")
