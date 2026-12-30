@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.6
+
+- Fixed: every new agent session timed out after 30 seconds once a tab had crashed, for
+  example when the machine ran out of memory. Playwright MCP is updated to 0.0.88.
+- New option: maximum open tabs (off by default). Agents are told which tabs were closed.
+
 ## 0.2.5
 
 - Unused desktop features are switched off: sharing links, app installer, command channel,

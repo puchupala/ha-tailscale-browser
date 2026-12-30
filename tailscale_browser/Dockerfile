@@ -6,8 +6,9 @@
 FROM caddy@sha256:ce773ec7a742ce15ee6bf2bb5f65882b9e2a4487b10733e6f1484f86e6b5d8bc AS caddy
 # caddy 2.11.9
 
-FROM mcr.microsoft.com/playwright/mcp@sha256:690763cbb437ee7233f538a953bb5390bf03791eb5c965b471e59d17a6132fcb AS playwright-mcp
-# @playwright/mcp 0.0.83 (playwright 1.64.0-alpha)
+FROM mcr.microsoft.com/playwright/mcp@sha256:e2b408bd18452f9fcdbdda0d00c8377c430aaa6525cdc647e06557e4ec240fd3 AS playwright-mcp
+# @playwright/mcp 0.0.88 (playwright 1.67.0-alpha). 0.0.84 and 0.0.86 made attaching tolerate tabs
+# that do not answer (crashed, discarded, blocked); older versions time out on every new session.
 
 FROM tailscale/tailscale@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4 AS tailscale
 # tailscale v1.104.7

@@ -11,7 +11,7 @@ FAILS=0
 BASE_CLI="--user-data-dir=/config/profile --remote-debugging-port=9222"
 
 # run_case <rendering true|false> <encoding true|false> <render-node driver or ""> <v4l2 encoder yes|no>
-#          [restore_session true|false] [microphone true|false]
+#          [restore_session true|false] [microphone true|false] [max_tabs: any JSON value]
 run_case() {
   rm -rf "$ENVDIR" /run/tsb /fake /data
   mkdir -p "$ENVDIR" /data /fake/sys/class/drm /fake/sys/class/video4linux
@@ -28,9 +28,10 @@ run_case() {
     mkdir -p /fake/sys/class/video4linux/video11
     echo "bcm2835-codec-encode" > /fake/sys/class/video4linux/video11/name
   fi
-  jq -n --argjson r "$1" --argjson e "$2" --argjson s "${5:-false}" --argjson m "${6:-false}" \
+  jq -n --argjson r "$1" --argjson e "$2" --argjson s "${5:-false}" --argjson m "${6:-false}" --argjson t "${7:-null}" \
     '{mcp_token: "0123456789abcdef0123456789abcdef", ts_hostname: "t", restore_session: $s,
-      microphone: $m, hardware_acceleration: $r, hardware_encoding: $e, hidpi_stream: false}' > /data/options.json
+      microphone: $m, hardware_acceleration: $r, hardware_encoding: $e, hidpi_stream: false}
+     + (if $t == null then {} else {max_tabs: $t} end)' > /data/options.json
   if ! TSB_SYSFS=/fake/sys CHROME_CLI="$BASE_CLI" bash "$SCRIPT" > /tmp/out 2>&1; then
     echo "FAIL  configuration step exited with an error"; cat /tmp/out; FAILS=$((FAILS + 1))
   fi
@@ -94,6 +95,21 @@ expect "microphone off (default): forwarding disabled" SELKIES_MICROPHONE_ENABLE
 
 run_case false false "" no false true
 expect "microphone on: forwarding enabled" SELKIES_MICROPHONE_ENABLED=true
+
+# expect_file <case name> <file under /run/tsb> <content>
+expect_file() {
+  local got; got=$(cat "/run/tsb/$2" 2>/dev/null || echo "<missing>")
+  if [ "$got" = "$3" ]; then echo "PASS  $1"; else echo "FAIL  $1"; echo "      $2 is '$got', expected '$3'"; FAILS=$((FAILS + 1)); fi
+}
+
+run_case false false "" no false false
+expect_file "tab limit not configured (options saved by an older version): no limit" max_tabs 0
+
+run_case false false "" no false false 12
+expect_file "tab limit 12: handed to the shim" max_tabs 12
+
+run_case false false "" no false false '"many"'
+expect_file "tab limit that is not a number: no limit" max_tabs 0
 
 echo
 if [ "$FAILS" = 0 ]; then echo "ALL CONFIGURATION MODE CHECKS PASSED"; else echo "$FAILS check(s) FAILED"; exit 1; fi

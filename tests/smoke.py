@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 
 MODE = sys.argv[1] if len(sys.argv) > 1 else "inside"
-APP_HOST = "127.0.0.1" if MODE == "inside" else os.environ.get("TSB_APP_HOST", "tsb-ha-dev")
+APP_HOST = os.environ.get("TSB_APP_HOST", "tsb-ha-dev") if MODE == "outside" else "127.0.0.1"
 BASE = f"http://{APP_HOST}:8080"
 OUT = os.environ.get("TSB_OUT", "/out")
 with open("/tests/data/options.json", encoding="utf-8") as fh:
@@ -159,6 +159,12 @@ def inside() -> None:
     instructions = ((init or {}).get("result") or {}).get("instructions", "")
     check(status == 200 and "shared, headed Chromium" in instructions,
           "Playwright MCP: initialize returns the shim's instructions", f"{status} {instructions[:80]!r}")
+    limit = int(os.environ.get("TSB_MAX_TABS", "0"))
+    if limit > 0:
+        check(f"At most {limit} tabs stay open" in instructions, "tab limit on: agents are told the rule when they connect",
+              instructions[-200:])
+    else:
+        check("tabs stay open" not in instructions, "tab limit off: the instructions do not mention one", instructions[-200:])
     _s, tools = pw.rpc("tools/list", {})
     tool_list = ((tools or {}).get("result") or {}).get("tools", [])
     tabs = next((t for t in tool_list if t.get("name") == "browser_tabs"), {})
@@ -232,7 +238,7 @@ def inside() -> None:
           json.dumps(got)[:300])
     dyn = sc.call("browser_fetch_once", {"url": "https://example.com/"}, timeout=120)
     dyn_text = text_of(dyn)
-    check(not dyn.get("isError") and '"status": 200' in dyn_text and "documentation examples" in dyn_text,
+    check(not dyn.get("isError") and '"status":200' in dyn_text.replace(" ", "") and "documentation examples" in dyn_text,
           "Scrapling browser_fetch_once: works with the image's Chromium", dyn_text[:300])
 
     # --- one viewer at a time: a second panel takes over, the first stays stopped -------------
@@ -278,6 +284,77 @@ def after_restart() -> None:
     check(False, "MCP navigation works again", last)
 
 
+DEAD_TAB_URL = "https://example.com/?tsb-dead-tab"
+
+
+def dead_tab(action: str) -> None:
+    """A tab whose process was killed (as the kernel does when memory runs out) must not block agents."""
+    pw = Mcp("/mcp")
+    pw.initialize()
+    if action == "open":
+        new = pw.call("browser_tabs", {"action": "new", "url": DEAD_TAB_URL})
+        # Make this tab's process the largest one, so the test can pick it out.
+        big = pw.call("browser_evaluate", {"function": "() => { window.big = new Array(3e7).fill(1.5); return window.big.length; }"})
+        check(not new.get("isError") and "30000000" in text_of(big), "opened a tab to kill", text_of(big)[:160])
+        pw.close()
+        return
+    started = time.time()
+    tabs = pw.call("browser_tabs", {"action": "list"}, timeout=60)
+    took = time.time() - started
+    check(not tabs.get("isError") and took < 20,
+          f"a new agent session attaches with a killed tab present ({took:.1f} s)", text_of(tabs)[:300])
+    check("tsb-dead-tab" not in text_of(tabs), "the killed tab is left out of the agent's tab list", text_of(tabs)[:300])
+    nav = pw.call("browser_navigate", {"url": "about:blank"})
+    check(not nav.get("isError"), "the agent can keep working in another tab", text_of(nav)[:200])
+    pw.close()
+
+
+def tab_limit() -> None:
+    """Above the limit the least recently used tabs are closed, never one in use, and agents are told."""
+    limit = int(os.environ["TSB_MAX_TABS"])
+    keep = "https://example.org/?tsb-limit-keep"
+    a = Mcp("/mcp")
+    a.initialize()
+    a.call("browser_tabs", {"action": "new", "url": keep})          # session A works in this tab
+    b = Mcp("/mcp")
+    b.initialize()
+    for i in range(limit + 2):                                        # another session piles tabs up
+        b.call("browser_tabs", {"action": "new", "url": f"https://example.com/?tsb-limit-{i}"})
+    print(f"      opened {limit + 3} tabs with a limit of {limit}; waiting for the limit to act")
+    def note_in(text: str) -> str:
+        return text[text.find("Note from the browser"):] if "Note from the browser" in text else ""
+
+    res = note = ""
+    deadline = time.time() + 180
+    while time.time() < deadline and "tsb-limit-0" not in note:
+        time.sleep(10)
+        res = text_of(a.call("browser_snapshot", {}))                 # A stays active on its tab
+        note = note_in(res) or note
+        if note_in(res):
+            print("      note:", " ".join(note.split())[:300])
+    check("tsb-limit-0" in note, "tab limit: the agent's next result names the tabs that were closed", note[:300])
+    check(f"Page URL: {keep}" in res, "tab limit: the tab the agent is on was not closed", res[:300])
+    # The tabs were opened a few seconds apart, so they leave their protection window one by one.
+    for _ in range(12):
+        tabs = text_of(a.call("browser_tabs", {"action": "list"}))
+        urls = [line for line in tabs.splitlines() if line.strip().startswith("- ")]
+        if len(urls) <= limit:
+            break
+        time.sleep(5)
+    check(len(urls) == limit, f"tab limit: {limit} tabs are left open", tabs[:400])
+    check("tsb-limit-keep" in tabs and f"tsb-limit-{limit + 1}" in tabs and "tsb-limit-0" not in tabs,
+          "tab limit: the least recently used tabs went, not the agent's own or the newest", tabs[:400])
+    c = Mcp("/mcp")
+    c.initialize()
+    first = text_of(c.call("browser_tabs", {"action": "list"}))
+    second = text_of(c.call("browser_tabs", {"action": "list"}))
+    check("tsb-limit-0" in note_in(first),
+          "tab limit: a session that starts afterwards is told as well", first[:300])
+    check(not note_in(second), "tab limit: each session is told once", second[:300])
+    for session in (a, b, c):
+        session.close()
+
+
 MARKER_URL = "https://example.com/?tsb-restore-marker"
 
 
@@ -318,7 +395,9 @@ def storage(action: str) -> None:
 
 if __name__ == "__main__":
     {"inside": inside, "outside": outside, "after-restart": after_restart,
-     "storage-set": lambda: storage("set"), "storage-get": lambda: storage("get")}[MODE]()
+     "storage-set": lambda: storage("set"), "storage-get": lambda: storage("get"),
+     "dead-tab-open": lambda: dead_tab("open"), "dead-tab-check": lambda: dead_tab("check"),
+     "tab-limit": tab_limit}[MODE]()
     failed = [name for ok, name in results if not ok]
     print(f"{len(results) - len(failed)}/{len(results)} checks passed ({MODE})")
     sys.exit(1 if failed else 0)

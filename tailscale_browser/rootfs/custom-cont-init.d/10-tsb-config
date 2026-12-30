@@ -60,6 +60,16 @@ idle_minutes=$(opt session_idle_minutes)
 [[ "$idle_minutes" =~ ^[0-9]+$ ]] && [ "$idle_minutes" -ge 1 ] || idle_minutes=10
 printf '%s' "$((idle_minutes * 60))" > "$RUN/session_idle_seconds"
 
+# Tab limit: 0 (or anything that is not a number) means no limit.
+max_tabs=$(opt max_tabs)
+[[ "$max_tabs" =~ ^[0-9]+$ ]] || max_tabs=0
+printf '%s' "$max_tabs" > "$RUN/max_tabs"
+if [ "$max_tabs" -gt 0 ]; then
+  log "Tabs: at most $max_tabs stay open; the least recently used are closed."
+else
+  log "Tabs: no limit."
+fi
+
 # --- Graphics -----------------------------------------------------------------------------
 # The app may open the GPU render node and the hardware video encoder (config.yaml `video: true`).
 # The base image selects them automatically whenever they exist, so "off" has to be explicit.

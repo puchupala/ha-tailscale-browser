@@ -21,6 +21,11 @@ configuration:
     name: Idle MCP session timeout (minutes)
     description: >-
       Idle Playwright MCP sessions are closed after this many minutes.
+  max_tabs:
+    name: Maximum open tabs
+    description: >-
+      0 means no limit. With a number, the least recently used tabs are closed when more are
+      open, never the one in front or one an agent is on. Each heavy tab takes about 150 MB.
   restore_session:
     name: Reopen the previous tabs when the app starts
     description: >-

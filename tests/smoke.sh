@@ -3,7 +3,8 @@
 # Test clients run in throw-away containers made from the app image; nothing runs on the host
 # except docker itself. Output (screenshots) goes to tests/.out/.
 #
-#   tests/smoke.sh            main checks (auth gate, both MCP servers, ingress simulation, reaper)
+#   tests/smoke.sh            main checks (auth gate, both MCP servers, ingress simulation, reaper,
+#                             a killed tab, and the tab limit when max_tabs is set)
 #   tests/smoke.sh --full     also: service/browser self-healing, profile persistence across a
 #                             restart, and refusal to start with an invalid token (takes ~3 min)
 set -Euo pipefail
@@ -16,13 +17,19 @@ FULL=0; [ "${1:-}" = "--full" ] && FULL=1
 FAILS=0
 
 docker info >/dev/null 2>&1 || { echo "Docker engine is not running. Start it, then retry." >&2; exit 1; }
-docker inspect -f '{{.State.Running}}' "$APP" 2>/dev/null | grep -q true \
+[ "$(docker inspect -f '{{.State.Running}}' "$APP" 2>/dev/null)" = true ] \
   || { echo "$APP is not running. Run: tests/run-local.sh up" >&2; exit 1; }
 mkdir -p tests/.out
 
 # Search the app log. The log is captured first: piping `docker logs` into `grep -q` under
 # pipefail reports "not found" when grep exits on an early match.
 log_has() { local log; log=$(docker logs "$APP" 2>&1); grep -q "$@" <<<"$log"; }
+
+# Command line of the main browser process ("" when it is not running).
+browser_cmdline() {
+  local all; all=$(docker exec "$APP" ps -eo args)
+  grep -m1 -E '^/usr/lib/chromium/chromium .*--remote-debugging-port' <<<"$all" || true
+}
 
 pass() { echo "PASS  $*"; }
 fail() { echo "FAIL  $*"; FAILS=$((FAILS + 1)); }
@@ -67,8 +74,15 @@ for _ in $(seq 1 30); do
 done
 [ "$health" = healthy ] && pass "container health check reports healthy" || fail "container health is '$health'"
 
+MAX_TABS=$(docker exec "$APP" cat /run/tsb/max_tabs 2>/dev/null || echo 0)
+# Close leftover test tabs by a marker in their URL (also reaches a tab whose process is gone).
+# A blank tab is opened first: closing the last tab would close the browser window.
+close_tabs() {
+  docker exec "$APP" bash -c 'curl -s -o /dev/null -X PUT "http://127.0.0.1:9222/json/new?about:blank"; for id in $(curl -s http://127.0.0.1:9222/json/list | jq -r --arg m "$1" ".[] | select(.type == \"page\" and (.url | contains(\$m))) | .id"); do curl -s -o /dev/null "http://127.0.0.1:9222/json/close/$id"; done' _ "$1"
+}
+
 echo "== from inside the app's network namespace"
-py "container:$APP" inside
+py "container:$APP" inside -e TSB_MAX_TABS="$MAX_TABS"
 
 echo "== from a neighbouring container on the Docker network"
 py "$NET" outside -e TSB_EXPECT_GUI="$EXPECT_GUI"
@@ -81,10 +95,32 @@ for _ in $(seq 1 45); do
 done
 [ "$reaped" = 1 ] && pass "shim closed the idle Playwright MCP session" || fail "no idle session was reaped within 135 s"
 
+echo "== a tab whose process is killed (what the kernel does when memory runs out)"
+py "container:$APP" dead-tab-open
+victim=$(docker exec "$APP" bash -c 'ps -eo pid,rss,args --sort=-rss | grep -- "--type=renderer" | grep -v grep | head -1' | awk '{print $1}')
+if [ -n "$victim" ] && docker exec "$APP" kill -9 "$victim"; then
+  sleep 3
+  py "container:$APP" dead-tab-check
+else
+  fail "could not find a tab process to kill"
+fi
+close_tabs tsb-dead-tab
+
+if [ "$MAX_TABS" -gt 0 ]; then
+  echo "== tab limit (max_tabs is $MAX_TABS)"
+  py "container:$APP" tab-limit -e TSB_MAX_TABS="$MAX_TABS"
+  log_has 'tab limit: .* closed the .* least recently used' && pass "the app log records the closures as counts" || fail "no tab limit line in the app log"
+  if log_has -E 'tsb-limit-[0-9]'; then fail "the app log contains tab addresses"; else pass "the app log contains no tab addresses"; fi
+  close_tabs tsb-limit
+else
+  echo "== tab limit: off in this configuration (tests/run-local.sh up --hw turns it on)"
+  log_has 'no tab limit' && pass "the shim reports that no tab limit is set" || fail "the shim's start line does not mention the tab limit"
+fi
+
 echo "== browser sign-in integration"
 # Chromium's own Google account integration must be off, or Google web logins are lost at every
 # start (see the Dockerfile comment on --allow-browser-signin).
-main_browser=$(docker exec "$APP" ps -eo args | grep -m1 -E '^/usr/lib/chromium/chromium .*--remote-debugging-port' || true)
+main_browser=$(browser_cmdline)
 if grep -q -- '--allow-browser-signin=false' <<<"$main_browser"; then
   pass "the browser runs with browser-level sign-in switched off"
 else
@@ -186,7 +222,7 @@ if [ "$FULL" = 1 ]; then
   wait_ready && pass "app restarted" || fail "app did not come back after the restart"
   restore=$(docker exec "$APP" cat /run/tsb/restore_session 2>/dev/null)
   py "container:$APP" storage-get -e TSB_EXPECT_RESTORE="$restore"
-  browser_args=$(docker exec "$APP" ps -eo args | grep -m1 -E '^/usr/lib/chromium/chromium .*--remote-debugging-port' || true)
+  browser_args=$(browser_cmdline)
   if [ "$restore" = true ]; then
     grep -q -- '--restore-last-session' <<<"$browser_args" && pass "session restore on: the browser runs with the restore flag" || fail "the restore flag is missing from the browser's command line"
   else

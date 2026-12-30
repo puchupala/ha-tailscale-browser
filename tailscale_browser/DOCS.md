@@ -36,6 +36,7 @@ sidebar** to get the *Browser* panel. The app runs only when you start it, unles
 | Tailscale tags | – | Optional, for example `tag:container`. Must exist in your tailnet policy. |
 | MCP bearer token | – | Required. Letters, digits and `. _ ~ + / = -`, 32 characters or more. |
 | Idle MCP session timeout | 10 min | Idle Playwright MCP sessions are closed after this long. |
+| Maximum open tabs | 0 (no limit) | See *Tab limit*. |
 | Reopen the previous tabs when the app starts | off | Restore the open tabs after a restart. |
 | Microphone | off | Let the Browser panel send your microphone to the browser, for sites that need your voice. |
 | GPU rendering | off | See *Hardware acceleration*. |
@@ -95,6 +96,19 @@ Limit who can reach the node with your tailnet policy. A minimal grant for a tag
 ]
 ```
 
+## Tab limit
+
+Agents tend to leave tabs open. Each heavy tab takes about 150 MB, and enough of them exhaust
+the machine's memory. *Maximum open tabs* keeps that in check: when more tabs are open, the
+least recently used are closed, about once a minute.
+
+- **Never closed:** the tab in front, a tab an agent session is on, and a tab opened or
+  navigated within the idle session timeout.
+- **Agents are told.** They learn the rule when they connect, and their next result lists the
+  tabs that were closed so they can reopen them.
+- **What is lost:** the page's state, such as scroll position and unsent form input. Sign-ins
+  are kept. Tabs you leave open in the panel count too.
+
 ## Hardware acceleration (experimental)
 
 By default the desktop is drawn and its video stream encoded in software. Two switches change
@@ -118,7 +132,7 @@ matters while nobody is watching the panel; agents work the same in every mode.
 ## Good to know
 
 - **Agent helpers.** A small proxy in front of Playwright MCP adds usage hints for the agent,
-  makes tab switching work in new sessions and closes idle sessions.
+  makes tab switching work in new sessions, closes idle sessions and applies the tab limit.
 - **Switched off on purpose.** The desktop's sharing links, app installer, command channel,
   gamepads and printing are disabled; the app has no use for them. Webcam forwarding is not
   available on Home Assistant.
@@ -137,7 +151,8 @@ matters while nobody is watching the panel; agents work the same in every mode.
   also remove the machine in the Tailscale admin console.
 - **Storage.** Logging is light. Most writes come from the browser's cache and site data while
   pages load, a few megabytes per page.
-- **Performance.** On a Raspberry Pi 4 expect 10–20 seconds for heavy pages and about 1 GB of memory.
+- **Performance.** On a Raspberry Pi 4 expect 10–20 seconds for heavy pages and about 1 GB of
+  memory with a few tabs open. Memory grows with every open tab.
 - **Security.** Playwright MCP can run arbitrary JavaScript in the browser. Anyone with the token
   and tailnet access controls the browser and its signed-in sessions, so keep the token secret
   and the Tailscale grant narrow.
@@ -152,6 +167,7 @@ matters while nobody is watching the panel; agents work the same in every mode.
 | Log: *tailscale serve failed*, or no certificate | Enable MagicDNS and HTTPS certificates for the tailnet. |
 | Log: *FATAL: mcp_token must be…* | Use a token of at least 32 allowed characters. |
 | Client gets `401` | The `Authorization: Bearer` header is missing or wrong. |
+| Agent calls slow down or fail as tabs pile up | Close tabs in the panel, or set *Maximum open tabs*. |
 | Panel says it requires a secure connection | Open Home Assistant over HTTPS. |
 
 ## Tested with
@@ -159,7 +175,7 @@ matters while nobody is watching the panel; agents work the same in every mode.
 | Component | Version |
 |---|---|
 | linuxserver/chromium | f1bb645d-ls62 (Chromium 156, Selkies 2.1.0) |
-| Playwright MCP | 0.0.83 |
+| Playwright MCP | 0.0.88 |
 | Scrapling | 0.5.1 |
 | Caddy | 2.11.9 |
 | Tailscale | 1.104.7 |
